@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# 运行产物
+*.log
+*.txt.out
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

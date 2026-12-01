@@ -1,0 +1,31 @@
+name: selftest
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: test (${{ matrix.os }}, py${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # ubuntu-latest 已升到 26.04，setup-python 在该镜像不再提供 Python 3.9，
+        # 所以最低版本固定在 ubuntu-22.04。
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+        python-version: ["3.9", "3.12"]
+        include:
+          - os: ubuntu-latest
+            python-version: "3.13"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Self-test (encoding + docs + optional AST)
+        run: python selftest.py
