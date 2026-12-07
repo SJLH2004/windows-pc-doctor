@@ -36,6 +36,8 @@ def ascii_scratch_dir() -> Path:
     obvious temp location inherits the user's non-ASCII home directory
     (C:\\Users\\<Chinese name>\\AppData\\Local\\Temp). Prefer ASCII system dirs.
     """
+    if os.name != "nt":
+        return Path(tempfile.gettempdir())
     for cand in (Path(os.path.expandvars(r"%SystemRoot%\Temp")), Path(r"C:\Temp")):
         try:
             cand.mkdir(parents=True, exist_ok=True)
@@ -44,7 +46,6 @@ def ascii_scratch_dir() -> Path:
         except OSError:
             continue
     return Path(tempfile.gettempdir())
-
 
 def non_ascii_lines(raw: bytes):
     """Return [(line_no, col, char)] for every non-ASCII byte, BOM excluded."""
@@ -69,25 +70,27 @@ def group_by_line(found):
 
 
 def _ps_command(helper: Path, target: Path):
-    """Cross-platform PowerShell invocation.
+    """Windows-only PowerShell invocation.
 
-    `-ExecutionPolicy` exists only in Windows PowerShell; handing it to pwsh on
-    Linux/macOS makes pwsh print its usage and exit non-zero, so the syntax
-    check would fail for a purely cosmetic reason.
+    This syntax check targets Windows PowerShell 5.1 semantics (GBK decoding of
+    BOM-less files, `-ExecutionPolicy`). On Linux/macOS the check is skipped
+    instead of being run against pwsh, whose parser is a different beast and
+    whose CLI rejects `-ExecutionPolicy`.
     """
-    if os.name == "nt":
-        exe = shutil.which("powershell") or shutil.which("pwsh") or "powershell"
-        pre = [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"]
-    else:
-        exe = shutil.which("pwsh")
-        if not exe:
-            return None
-        pre = [exe, "-NoProfile", "-NonInteractive"]
-    return pre + ["-File", str(helper), str(target)]
+    if os.name != "nt":
+        return None
+    exe = shutil.which("powershell") or shutil.which("pwsh") or "powershell"
+    return [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+            "-File", str(helper), str(target)]
 
 
 def ps_syntax_check(path: Path):
     """Run the PS parser API. Returns (ok, message)."""
+    # The check models Windows PowerShell 5.1. On other platforms it is skipped:
+    # pwsh's parser differs and its CLI rejects -ExecutionPolicy, so running it
+    # would fail for reasons unrelated to this script's real purpose.
+    if os.name != "nt":
+        return None, "Windows PowerShell not available here -- syntax check skipped (BOM/ASCII still checked)"
     # Plain string, NOT an f-string: the target path arrives as $args[0] so the
     # path text never gets baked in (and never needs escaping).
     ps = (
