@@ -39,7 +39,8 @@ def ascii_scratch_dir() -> Path:
     for cand in (Path(os.path.expandvars(r"%SystemRoot%\Temp")), Path(r"C:\Temp")):
         try:
             cand.mkdir(parents=True, exist_ok=True)
-            return cand
+            if str(cand).isascii():
+                return cand
         except OSError:
             continue
     return Path(tempfile.gettempdir())
@@ -65,6 +66,24 @@ def group_by_line(found):
     for line, col, _ in found:
         lines.setdefault(line, []).append(col)
     return dict(sorted(lines.items()))
+
+
+def _ps_command(helper: Path, target: Path):
+    """Cross-platform PowerShell invocation.
+
+    `-ExecutionPolicy` exists only in Windows PowerShell; handing it to pwsh on
+    Linux/macOS makes pwsh print its usage and exit non-zero, so the syntax
+    check would fail for a purely cosmetic reason.
+    """
+    if os.name == "nt":
+        exe = shutil.which("powershell") or shutil.which("pwsh") or "powershell"
+        pre = [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"]
+    else:
+        exe = shutil.which("pwsh")
+        if not exe:
+            return None
+        pre = [exe, "-NoProfile", "-NonInteractive"]
+    return pre + ["-File", str(helper), str(target)]
 
 
 def ps_syntax_check(path: Path):
@@ -97,12 +116,11 @@ def ps_syntax_check(path: Path):
 
     # NOTE: powershell emits GBK on a zh-CN console, so capture raw bytes and
     # decode defensively. Passing text=True crashes on the GBK bytes.
+    cmd = _ps_command(helper, target)
+    if cmd is None:
+        return None, "pwsh not on PATH -- skipped syntax check"
     try:
-        r = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-             "-File", str(helper), str(target)],
-            capture_output=True, timeout=120,
-        )
+        r = subprocess.run(cmd, capture_output=True, timeout=120)
         out = (r.stdout or b"").decode("utf-8", errors="replace").strip()
         err = (r.stderr or b"").decode("utf-8", errors="replace").strip()
         if r.returncode == 0:
