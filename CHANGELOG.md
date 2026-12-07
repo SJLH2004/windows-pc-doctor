@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.0.2 — 2026-12-08
+
+- `emit_ps1.py` 的语法校验现在**只在 Windows 上执行**。它要验的正是 Windows PowerShell 5.1
+  对无 BOM UTF-8 的 GBK 误解码，而 pwsh 的解析器语义不同、CLI 也不接受 `-ExecutionPolicy`，
+  在 Linux/macOS 上硬跑必然失败。非 Windows 平台明确跳过该步（BOM / ASCII 检查照常），
+  语法覆盖交给 `selftest.py` 自己的 AST 检查。
+- `ascii_scratch_dir()` 只在 Windows 上尝试 `%SystemRoot%\Temp`，避免在类 Unix 系统上
+  创建出字面量目录。
+
+## v1.0.1 — 2026-12-08
+
+- CI：macOS 的 Python 3.9 在 `macos-latest` 上取不到（setup-python cache miss），
+  最低版本改钉 `macos-13`；另加 `macos-latest` + Python 3.12，保留 arm64 覆盖。
+  （v1.0.1 当时把语法校验改成「跨平台调用 pwsh」，方向错了，已在 v1.0.2 纠正。）
+
 ## v1.0.0 — 2026-12-01
 
 首次公开。
