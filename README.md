@@ -1,6 +1,7 @@
 # windows-pc-doctor
 
 [![CI](https://github.com/SJLH2004/windows-pc-doctor/actions/workflows/ci.yml/badge.svg)](https://github.com/SJLH2004/windows-pc-doctor/actions/workflows/ci.yml)
+![CI coverage](https://img.shields.io/badge/CI-Linux%20%2B%20Windows-informational)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%2B-5391FE)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
