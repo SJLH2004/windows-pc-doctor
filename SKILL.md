@@ -1,184 +1,55 @@
 ---
 name: windows-pc-doctor
-description: Windows PC health triage, lag/crash diagnosis, security-software kernel driver residue removal, long-term Windows Update blocking, and Microsoft Store / UWP install-failure repair. This skill should be used when a user reports a slow, laggy, or glitchy Windows machine, asks for a 电脑体检 or health check, wants to remove leftovers from 鲁大师 / 腾讯电脑管家 / 火绒 / accelerators or other security software, needs to block Windows Update without side effects, or hits Microsoft Store errors such as 0x80072EE2 or 0x800703F0. It encodes a hard read-only-first protocol and Windows-specific gotchas that otherwise cost hours to rediscover.
+description: Windows 体检与修复：只读健康检查、卡顿/崩溃诊断、安全软件内核驱动残留清理、Windows Update 长期阻断、Microsoft Store/UWP 安装失败修复（0x80072EE2 / 0x800703F0）。只读优先，改动前确认。
 agent_created: true
 ---
 
 # Windows PC Doctor
 
-## Purpose
+诊断和修复一台 Windows 机器，**不把它弄坏**。证据优先：枚举 → 测量 → 按概率排序（附数字）→ 才动手。
 
-Diagnose and repair a Windows machine **without breaking it**. Evidence-first:
-enumerate, measure, rank causes by likelihood with the actual number attached,
-and only then act. Never guess, never "optimize" blindly.
+## 铁律
 
-## Safety notice
+1. **只读优先**：第一次体检只跑查询，不动文件/注册表/服务/计划任务/启动项/环境变量。
+2. **改动前确认**：打印确切命令、说明改动范围与影响面，等明确同意。
+3. **不凭猜测归因**：读完整事件消息，不只看 Event ID（Schannel 36871 多为无害 UWP 沙盒噪音，不是驱动/杀软）。
+4. **如实报告**：区分「已验证修复 / 预期修复 / 失败，需安全模式」。
+5. **排序不要罗列**：按概率给出原因 + 支撑数据。
+6. **先问用户要保留哪个软件**，再提出涉及它的操作。
 
-This toolkit touches services, kernel drivers and update policy. It is written
-**read-only first**, but a repair step is still a repair step:
+## 受限环境（务必遵守）
 
-- Run **`scripts/triage.ps1` first**. It changes nothing and is safe to run anywhere.
-- Every mutating step is parameterised and has an explicit mode. Nothing destructive
-  runs by default (`update-toggle.ps1` defaults to `-Mode Status`;
-  `remove_driver_residue.ps1` requires an explicit `-Name`).
-- Repair steps need an **elevated** PowerShell and a **restore point / backup**.
-  Read the command, understand its blast radius, then run it yourself.
-- No warranty. Removing the wrong driver can break networking or boot. When in
-  doubt, stop and investigate instead of deleting.
-
-## Iron rules
-
-1. **Read-only first.** On the first pass of any health check, run queries only.
-   Do not move, delete, rename, or modify files, registry, services, scheduled
-   tasks, startup entries, or environment variables.
-2. **Confirm before every mutation.** Print the exact command, state what it
-   changes and its blast radius, then wait for an explicit go. "帮我修复一下" is
-   not authorization for a specific command.
-3. **Never blame a driver or a security product without reading the full
-   evidence.** Read the complete event message, not just the Event ID. This rule
-   exists because three separate network filter drivers were once wrongly accused
-   of causing TLS errors that turned out to be benign UWP sandbox noise — reading
-   the full message instead of just the ID is what catches it.
-4. **Report honestly.** Separate "verified fixed" from "expected fixed" from
-   "failed, needs Safe Mode". Say plainly when something did not work.
-5. **Rank, do not list.** Deliver causes ordered by probability, each with its
-   supporting data.
-6. **Ask which software the user intends to keep** before proposing anything that
-   touches it. Users change their minds about which antivirus to keep, sometimes
-   mid-session.
-
-## Restricted-session limits
-
-Known limitations when the scripts run inside a locked-down or non-elevated
-session. Work around them, never fight them.
-
-| Blocked | Symptom | Workaround |
+| 受限 | 现象 | 绕法 |
 |---|---|---|
-| `sc.exe` | `PROGRAM BLOCKED BY SECURITY POLICY` under some security policies | Use `Invoke-CimMethod -MethodName Delete` on a `Win32_Service` object, or delete `HKLM\SYSTEM\CurrentControlSet\Services\<name>`. If the block is policy-based it cannot be approved from inside the session; do not retry. |
-| Non-elevated session | `takeown` / `MoveFileEx` return access denied | Write the script, have the user run it from their own elevated PowerShell window. |
-| `Win32_PnPSignedDriver` | blocked in restricted sessions | Use `Win32_SystemDriver` for kernel driver inventory. |
+| `sc.exe` | 某些安全策略下 `PROGRAM BLOCKED BY SECURITY POLICY` | `Invoke-CimMethod -MethodName Delete` 删 `Win32_Service`，或删 `HKLM\SYSTEM\CurrentControlSet\Services\<name>` |
+| 非管理员 | `takeown` / `MoveFileEx` 拒绝访问 | 写脚本让用户用自己的管理员 PowerShell 跑 |
+| `Win32_PnPSignedDriver` | 受限会话被拦 | 用 `Win32_SystemDriver` 枚举内核驱动 |
 
-Scripts handed to the user must therefore be **self-checking**: verify elevation
-at the top and exit with a clear message when not elevated; prefer WMI methods
-over `sc.exe`.
+脚本必须**自检**：开头验证是否管理员，不是就退出并提示；优先 WMI 而不是 `sc.exe`。
 
-## The ASCII + BOM rule (PowerShell 5.1)
+## PowerShell 5.1 的 ASCII + BOM 铁律
 
-Windows PowerShell 5.1 decodes a UTF-8 file **without** BOM as GBK. Chinese
-comments in such a script then produce bogus parse errors that look like real
-bugs:
+PS 5.1 会把无 BOM 的 UTF-8 当 GBK 读 → 中文注释变假语法错误。
+给用户的 `.ps1` 必须：**纯 ASCII 内容 + UTF-8 BOM**；匹配用 ASCII 子串（`Tencent` 而不是中文名）。
+用 `python scripts/emit_ps1.py <file>` 一次完成（报告非 ASCII 行 → 重写 BOM → Windows 上校验语法）；`--check` 只报告。
+`rmdir` 别名不接受 `/s /q`，用 `Remove-Item -LiteralPath <p> -Recurse -Force` 或 `cmd /c "rmdir /s /q <p>"`。
 
-```
-意外的标记 "}"        字符串缺少终止符 "  "
-```
+## 工作流
 
-For every `.ps1` given to the user:
+- **Phase 0**：确认目标范围与安全边界
+- **Phase 1**：跑 `scripts/triage.ps1`（只读体检，不改任何东西）
+- **Phase 2**：列出证据与排序，说明建议与影响面，**等授权**
+- **Phase 3**：修复（`scripts/update-toggle.ps1` / `scripts/remove_driver_residue.ps1`，均需管理员且显式参数）
 
-- Write **ASCII-only** content. Match on ASCII substrings (`Tencent`, `QQPCMgr`)
-  rather than Chinese display names.
-- Write the file with a UTF-8 BOM.
-- Validate before handing it over.
+## 读什么（按需）
 
-Use `scripts/emit_ps1.py` to do all three at once:
-
-```bash
-python scripts/emit_ps1.py path/to/script.ps1
-```
-
-Also note: in PowerShell `rmdir` is an alias of `Remove-Item` and rejects
-`/s /q` with `找不到接受实际参数"/q"的位置形式参数`. Use
-`Remove-Item -LiteralPath <p> -Recurse -Force`, or `cmd /c "rmdir /s /q <p>"`.
-
-## Workflow
-
-### Phase 0 — Scope and safety
-
-Establish what the user wants (diagnose only vs. repair) and which installed
-software is off limits. Record that list; it governs everything downstream.
-
-### Phase 1 — Read-only triage
-
-Run `scripts/triage.ps1`. Read-only, safe anywhere. It reports OS build, uptime,
-top processes by CPU/memory/handles, a kernel driver inventory flagged against a
-known-risk list, crash sources (Event 1000/1002, Kernel-Power 41, WER 1001,
-DCOM 10005/10010), disk and volume health, non-Microsoft startup entries and
-scheduled tasks, update service state, and registered AV products.
-
-Then rank causes. High-signal findings typical of a consumer machine:
-
-- More than roughly 10 third-party **kernel filter drivers** correlates strongly
-  with lag: every filesystem or network minifilter adds I/O and packet latency.
-- `backgroundTaskHost.exe` crashes (Event 1000) indicate a broken UWP registration, not a driver problem.
-- Repeated `Schannel 36871` is almost always benign — see below.
-
-### Phase 2 — Present and get authorization
-
-Deliver a ranked table: cause / evidence / proposed fix / risk / reboot needed.
-Then wait.
-
-### Phase 3 — Repair
-
-Load the matching reference before acting:
-
-| Situation | Reference |
+| 文件 | 什么时候读 |
 |---|---|
-| Removing antivirus / accelerator / security-tool leftovers | `references/driver-residue.md` |
-| Blocking Windows Update long-term | `references/update-blocking.md` |
-| Microsoft Store / UWP install failures, unexplained network errors | `references/store-and-network.md` |
-| Deciding what a symptom actually means | `references/symptom-index.md` |
+| `references/driver-residue.md` | 驱动删不掉：服务删除 → 注册表 → MoveFileEx 延迟删除 → 残留 .sys |
+| `references/update-blocking.md` | 阻断更新层级与取舍（为什么单次 `sc config` 扛不住重启） |
+| `references/store-and-network.md` | Store 0x80072EE2 / 0x800703F0、hosts/DNS 取证、Schannel 误判辨析 |
+| `references/symptom-index.md` | 症状 → 可能原因速查 |
 
-## Four corrections worth internalizing
+## 交付格式
 
-**Schannel 36871 is usually noise.** Event 36871 with status `10013`
-(`0x80090322`) is overwhelmingly the UWP/AppContainer sandbox failing to obtain
-TLS client credentials — not a driver or antivirus fault. The decisive evidence
-is the `SSPI 客户端进程` field in the **full message**: when it names
-`backgroundTaskHost`, `FileCoAuth`, `StartMenuExperienceHost`, `SearchHost`,
-`LockApp`, `Widgets`, `SystemSettings`, or `OfficeC2RClient`, stop investigating
-network drivers entirely.
-
-```powershell
-(Get-EventLog -LogName System -Source Schannel -Newest 50).Message
-```
-
-**DISM is not always the right tool.** `DISM /Online /Cleanup-Image
-/RestoreHealth` downloads from Windows Update over WinHTTP, which ignores the
-user proxy. Stuck at a fixed percentage with CPU at 0 means the CDN is stalling.
-Abort with Ctrl+C and run `sfc /scannow`, which is entirely local. To make DISM
-work: `netsh winhttp set proxy 127.0.0.1:7890`, or an ISO with `/Source:...`
-`/LimitAccess`.
-
-**Never trust a tutorial that adds Microsoft entries to `hosts`.** A stale
-`licensing.mp.microsoft.com -> 124.108.22.138` line broke the Store completely
-in one observed case. Hard-coded IPs rot. Check `%SystemRoot%\System32\drivers\etc\hosts`
-for any Microsoft-domain entry before blaming the Store itself.
-
-**Disabling `UsoSvc` alone does not survive a reboot.** It was verified
-`Stopped / Disabled`, then after a cumulative update installed and the PC
-restarted, the servicing stack restored it to `Start=2` (Auto, delayed) +
-Running. A one-shot `sc config` is not a long-term block — pair it with a
-scheduled task that re-applies it at startup and every 6 hours
-(`update-toggle.ps1 -Mode Block` does this). Always re-verify after one reboot.
-
-## Bundled resources
-
-### scripts/
-
-- `triage.ps1` — read-only health sweep for Phase 1.
-- `remove_driver_residue.ps1` — parameterized kernel-driver / service / `.sys`
-  removal, with the lock-versus-policy test built in.
-- `update-toggle.ps1` — block or restore Windows Update, service layer only.
-- `emit_ps1.py` — enforce UTF-8 BOM and validate syntax before shipping a script.
-
-### references/
-
-- `driver-residue.md` — how to delete a driver that refuses to die.
-- `update-blocking.md` — the blocking hierarchy and its trade-offs.
-- `store-and-network.md` — Store errors 0x80072EE2 / 0x800703F0, hosts and DNS forensics.
-- `symptom-index.md` — symptom to cause lookup.
-
-## Reporting format
-
-Close with a compact before/after table, an explicit list of what remains
-unresolved and why, and optional follow-ups the user is free to decline. Label
-harmless leftovers as harmless instead of padding the fix list.
+结束给紧凑的 before/after 表 + 未解决项与原因 + 可选后续（用户可拒绝）。无害残留就标无害，不要凑修复清单。
